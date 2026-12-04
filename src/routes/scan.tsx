@@ -1,7 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { z } from "zod";
 import { analyzeUrl } from "../lib/analyze.functions";
 import type { AnalysisResult, Signal } from "../lib/detectors/signals";
@@ -13,7 +13,44 @@ import { Button } from "../components/ui/button";
 import { Sparkles } from "lucide-react";
 import type { GithubAccess } from "../lib/detectors/github-access";
 
-const searchSchema = z.object({ url: z.string().min(1).optional() });
+const searchSchema = z.object({ url: z.string().min(1).optional(), guide: z.string().optional() });
+const sampleGithubRepo = "https://github.com/devrot-ai/remebrain";
+
+const GUIDE_STEPS = [
+  {
+    target: "guided-access",
+    title: "Check GitHub access",
+    detail:
+      "This status shows whether repository data came through the connected GitHub account or anonymous access. Anonymous access has lower rate limits, which can leave evidence unavailable.",
+  },
+  {
+    target: "guided-scores",
+    title: "Read the scores and confidence",
+    detail:
+      "Vibe and AI scores are separate heuristic estimates, not proof. Confidence describes how much evidence supports each estimate.",
+  },
+  {
+    target: "guided-evidence",
+    title: "Trace each score to evidence",
+    detail:
+      "Each signal lists the observed pattern and its source. Weights contribute to a normalized score; the evidence is the reason to inspect, not a verdict by itself.",
+  },
+] as const;
+
+function isGithubRepoInput(value: string): boolean {
+  try {
+    const candidate = value.includes("://") ? value : `https://${value}`;
+    const parsed = new URL(candidate);
+    const pathParts = parsed.pathname.split("/").filter(Boolean);
+    return parsed.protocol === "https:" && parsed.hostname.toLowerCase() === "github.com" && pathParts.length === 2;
+  } catch {
+    return false;
+  }
+}
+
+function guideHighlight(active: boolean): string {
+  return active ? "rounded-lg ring-2 ring-ring ring-offset-2 ring-offset-background transition-shadow" : "";
+}
 
 export const Route = createFileRoute("/scan")({
   validateSearch: (s) => searchSchema.parse(s),
@@ -177,9 +214,12 @@ function GithubAccessBanner({ access }: { access: GithubAccess }) {
 
 
 function ScanPage() {
-  const urlParam = Route.useSearch().url;
+  const { url: urlParam, guide } = Route.useSearch();
   const navigate = useNavigate();
-  const [urlInput, setUrlInput] = useState(urlParam ?? "");
+  const [urlInput, setUrlInput] = useState(urlParam ?? (guide === "1" ? sampleGithubRepo : ""));
+  const [guidedInputError, setGuidedInputError] = useState("");
+  const [guidedTourDismissed, setGuidedTourDismissed] = useState(false);
+  const [guideStep, setGuideStep] = useState(0);
   const analyze = useServerFn(analyzeUrl);
   const explain = useServerFn(explainScan);
   const [baseline, setBaseline] = useState<AnalysisResult | null>(null);
@@ -187,6 +227,41 @@ function ScanPage() {
   const [aiExplanation, setAiExplanation] = useState("");
   const [aiExplanationError, setAiExplanationError] = useState("");
   const [isExplaining, setIsExplaining] = useState(false);
+  const { data, isFetching, error, refetch } = useQuery({
+    queryKey: ["scan", urlParam],
+    queryFn: () => analyze({ data: { url: urlParam ?? "" } }),
+    enabled: Boolean(urlParam),
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  const guidedTourActive =
+    guide === "1" &&
+    !guidedTourDismissed &&
+    !isFetching &&
+    Boolean(data && !data.error && data.kind === "github");
+  const activeGuideStep = GUIDE_STEPS[guideStep];
+
+  useEffect(() => {
+    if (!guidedTourActive || !activeGuideStep) return;
+    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+    document.getElementById(activeGuideStep.target)?.scrollIntoView({ behavior, block: "center" });
+  }, [activeGuideStep, guidedTourActive]);
+
+  function submitScan(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = urlInput.trim();
+    if (!value) return;
+    if (guide === "1" && !isGithubRepoInput(value)) {
+      setGuidedInputError("Enter a GitHub repository URL in owner/repository format.");
+      return;
+    }
+    setGuidedInputError("");
+    navigate({
+      to: "/scan",
+      search: guide === "1" ? { url: value, guide: "1" } : { url: value },
+    });
+  }
 
   if (!urlParam) {
     return (
@@ -196,30 +271,32 @@ function ScanPage() {
             ← Back home
           </Link>
           <form
-            className="mt-4 rounded-xl border border-border bg-card p-8"
-            onSubmit={(e) => {
-              e.preventDefault();
-              const v = urlInput.trim();
-              if (v) navigate({ to: "/scan", search: { url: v } });
-            }}
+            className="mt-4 rounded-lg border border-border bg-card p-8"
+            onSubmit={submitScan}
           >
-            <h1 className="text-xl font-semibold">Scan a repo or website</h1>
+            <h1 className="text-xl font-semibold">
+              {guide === "1" ? "Guided first scan" : "Scan a repo or website"}
+            </h1>
             <p className="mt-1 text-sm text-muted-foreground">
-              Paste a GitHub repository or website URL to get its Vibe and AI scores.
+              {guide === "1"
+                ? "Start with the public sample or enter another public GitHub repository."
+                : "Paste a GitHub repository or website URL to get its Vibe and AI scores."}
             </p>
             <input
               value={urlInput}
               onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="https://github.com/owner/repo"
+              placeholder={guide === "1" ? sampleGithubRepo : "https://github.com/owner/repo"}
+              aria-label="GitHub repository URL"
               className="mt-4 w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
             />
-            <button
-              type="submit"
-              disabled={!urlInput.trim()}
-              className="mt-3 rounded-md border border-border px-4 py-2 text-sm font-medium hover:bg-muted disabled:opacity-50"
-            >
-              Scan
-            </button>
+            {guidedInputError && (
+              <p role="alert" className="mt-2 text-sm text-destructive">
+                {guidedInputError}
+              </p>
+            )}
+            <Button type="submit" disabled={!urlInput.trim()} className="mt-3">
+              {guide === "1" ? "Scan and begin guide" : "Scan"}
+            </Button>
           </form>
         </div>
       </div>
@@ -227,13 +304,6 @@ function ScanPage() {
   }
 
   const url = urlParam;
-
-  const { data, isFetching, error, refetch } = useQuery({
-    queryKey: ["scan", url],
-    queryFn: () => analyze({ data: { url } }),
-    staleTime: 60_000,
-    retry: false,
-  });
 
   const rescan = async () => {
     if (data && !data.error) setBaseline(data);
@@ -292,7 +362,7 @@ function ScanPage() {
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <div className="mx-auto max-w-4xl px-6 py-10">
+      <div className={`mx-auto max-w-4xl px-6 py-10 ${guidedTourActive ? "pb-56" : ""}`}>
         <div className="mb-8 flex items-center justify-between">
           <Link to="/" className="text-sm text-muted-foreground hover:text-foreground">
             ← New scan
@@ -333,6 +403,54 @@ function ScanPage() {
           </div>
         </div>
 
+        {guidedTourActive && activeGuideStep && (
+          <aside
+            role="region"
+            aria-label="Guided first scan"
+            aria-live="polite"
+            className="fixed inset-x-3 bottom-3 z-50 mx-auto max-w-2xl rounded-lg border border-border bg-background/95 p-4 shadow-lg backdrop-blur"
+          >
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  Step {guideStep + 1} of {GUIDE_STEPS.length}
+                </p>
+                <h2 className="mt-1 text-base font-semibold">{activeGuideStep.title}</h2>
+                <p className="mt-1 text-sm text-muted-foreground">{activeGuideStep.detail}</p>
+              </div>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={guideStep === 0}
+                  onClick={() => setGuideStep((step) => Math.max(0, step - 1))}
+                >
+                  Previous
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    if (guideStep >= GUIDE_STEPS.length - 1) setGuidedTourDismissed(true);
+                    else setGuideStep((step) => Math.min(GUIDE_STEPS.length - 1, step + 1));
+                  }}
+                >
+                  {guideStep >= GUIDE_STEPS.length - 1 ? "Finish" : "Next"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setGuidedTourDismissed(true)}
+                >
+                  Exit guide
+                </Button>
+              </div>
+            </div>
+          </aside>
+        )}
+
         {isFetching && (
           <div className="rounded-lg border border-border bg-card p-8 text-center text-muted-foreground">
             Scanning… this can take a few seconds.
@@ -358,44 +476,56 @@ function ScanPage() {
             ) : (
               <>
                 {data.health && <HealthBanner health={data.health} />}
-                {data.kind === "github" && data.githubAccess && <GithubAccessBanner access={data.githubAccess} />}
-                <div className="mt-4 grid grid-cols-1 gap-8 rounded-xl border border-border bg-card p-8 sm:grid-cols-2">
-                  <Gauge
-                    score={data.vibeScore}
-                    label="Vibe Score"
-                    subtitle="Design-system fingerprints"
-                  />
-                  <Gauge
-                    score={data.aiScore}
-                    label="AI Score"
-                    subtitle="LLM-assisted code fingerprints"
-                  />
-                </div>
+                {data.kind === "github" && data.githubAccess && (
+                  <section
+                    id="guided-access"
+                    className={guideHighlight(guidedTourActive && guideStep === 0)}
+                  >
+                    <GithubAccessBanner access={data.githubAccess} />
+                  </section>
+                )}
+                <section
+                  id="guided-scores"
+                  className={`mt-4 space-y-4 ${guideHighlight(guidedTourActive && guideStep === 1)}`}
+                >
+                  <div className="grid grid-cols-1 gap-8 rounded-xl border border-border bg-card p-8 sm:grid-cols-2">
+                    <Gauge
+                      score={data.vibeScore}
+                      label="Vibe Score"
+                      subtitle="Design-system fingerprints"
+                    />
+                    <Gauge
+                      score={data.aiScore}
+                      label="AI Score"
+                      subtitle="LLM-assisted code fingerprints"
+                    />
+                  </div>
 
-                <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <ConfidencePill
-                    label={`Vibe confidence: ${data.confidence.vibe.label}`}
-                    detail={data.confidence.vibe.detail}
-                    tone={
-                      data.confidence.vibe.level === "high"
-                        ? "border-emerald-500/20 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
-                        : data.confidence.vibe.level === "medium"
-                          ? "border-amber-500/20 bg-amber-500/5 text-amber-700 dark:text-amber-300"
-                          : "border-red-500/20 bg-red-500/5 text-red-700 dark:text-red-300"
-                    }
-                  />
-                  <ConfidencePill
-                    label={`AI confidence: ${data.confidence.ai.label}`}
-                    detail={data.confidence.ai.detail}
-                    tone={
-                      data.confidence.ai.level === "high"
-                        ? "border-emerald-500/20 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
-                        : data.confidence.ai.level === "medium"
-                          ? "border-amber-500/20 bg-amber-500/5 text-amber-700 dark:text-amber-300"
-                          : "border-red-500/20 bg-red-500/5 text-red-700 dark:text-red-300"
-                    }
-                  />
-                </div>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <ConfidencePill
+                      label={`Vibe confidence: ${data.confidence.vibe.label}`}
+                      detail={data.confidence.vibe.detail}
+                      tone={
+                        data.confidence.vibe.level === "high"
+                          ? "border-emerald-500/20 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
+                          : data.confidence.vibe.level === "medium"
+                            ? "border-amber-500/20 bg-amber-500/5 text-amber-700 dark:text-amber-300"
+                            : "border-red-500/20 bg-red-500/5 text-red-700 dark:text-red-300"
+                      }
+                    />
+                    <ConfidencePill
+                      label={`AI confidence: ${data.confidence.ai.label}`}
+                      detail={data.confidence.ai.detail}
+                      tone={
+                        data.confidence.ai.level === "high"
+                          ? "border-emerald-500/20 bg-emerald-500/5 text-emerald-700 dark:text-emerald-300"
+                          : data.confidence.ai.level === "medium"
+                            ? "border-amber-500/20 bg-amber-500/5 text-amber-700 dark:text-amber-300"
+                            : "border-red-500/20 bg-red-500/5 text-red-700 dark:text-red-300"
+                      }
+                    />
+                  </div>
+                </section>
 
                 {data.coverage && (
                   <div className="mt-4 rounded-lg border border-border bg-card px-4 py-3 text-xs text-muted-foreground">
@@ -426,10 +556,13 @@ function ScanPage() {
                   {aiExplanation && <div className="prose prose-sm dark:prose-invert mt-4 max-w-none whitespace-pre-wrap text-sm leading-6">{aiExplanation}</div>}
                 </section>
 
-                <div className="mt-8 grid grid-cols-1 gap-6 lg:grid-cols-2">
+                <section
+                  id="guided-evidence"
+                  className={`mt-8 grid grid-cols-1 gap-6 rounded-lg lg:grid-cols-2 ${guideHighlight(guidedTourActive && guideStep === 2)}`}
+                >
                   <Breakdown title="Vibe evidence" score={data.vibeScore} signals={vibeSignals} />
                   <Breakdown title="AI evidence" score={data.aiScore} signals={aiSignals} />
-                </div>
+                </section>
 
                 {baseline && <CompareView baseline={baseline} current={data} />}
 

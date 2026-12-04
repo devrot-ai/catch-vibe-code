@@ -1,5 +1,9 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
+import { BookOpenCheck } from "lucide-react";
+import { Button } from "../components/ui/button";
+
+const sampleGithubRepo = "https://github.com/devrot-ai/remebrain";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -66,6 +70,18 @@ function Home() {
             Analyze
           </button>
         </form>
+
+        <div className="mt-4 flex flex-col items-center gap-2">
+          <Button asChild variant="outline">
+            <Link to="/scan" search={{ guide: "1" }}>
+              <BookOpenCheck aria-hidden="true" />
+              Guided first scan
+            </Link>
+          </Button>
+          <p className="text-xs text-muted-foreground">
+            Public sample: {sampleGithubRepo.replace("https://github.com/", "")}
+          </p>
+        </div>
 
         <Link
           to="/test"
