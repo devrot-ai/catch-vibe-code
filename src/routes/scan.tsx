@@ -12,6 +12,7 @@ import { explainScan } from "../lib/ai-analysis.functions";
 import { Button } from "../components/ui/button";
 import { Sparkles } from "lucide-react";
 import type { GithubAccess } from "../lib/detectors/github-access";
+import { isGithubRepoInput } from "../lib/guided-scan";
 
 const searchSchema = z.object({ url: z.string().min(1).optional(), guide: z.string().optional() });
 const sampleGithubRepo = "https://github.com/devrot-ai/remebrain";
@@ -36,17 +37,6 @@ const GUIDE_STEPS = [
       "Each signal lists the observed pattern and its source. Weights contribute to a normalized score; the evidence is the reason to inspect, not a verdict by itself.",
   },
 ] as const;
-
-function isGithubRepoInput(value: string): boolean {
-  try {
-    const candidate = value.includes("://") ? value : `https://${value}`;
-    const parsed = new URL(candidate);
-    const pathParts = parsed.pathname.split("/").filter(Boolean);
-    return parsed.protocol === "https:" && parsed.hostname.toLowerCase() === "github.com" && pathParts.length === 2;
-  } catch {
-    return false;
-  }
-}
 
 function guideHighlight(active: boolean): string {
   return active ? "rounded-lg ring-2 ring-ring ring-offset-2 ring-offset-background transition-shadow" : "";
