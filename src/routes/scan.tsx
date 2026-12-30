@@ -234,8 +234,7 @@ function ScanPage() {
 
   useEffect(() => {
     if (!guidedTourActive || !activeGuideStep) return;
-    const behavior = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-    document.getElementById(activeGuideStep.target)?.scrollIntoView({ behavior, block: "center" });
+    document.getElementById(activeGuideStep.target)?.scrollIntoView({ behavior: "auto", block: "start" });
   }, [activeGuideStep, guidedTourActive]);
 
   function submitScan(event: React.FormEvent<HTMLFormElement>) {
@@ -353,12 +352,12 @@ function ScanPage() {
   return (
     <div className="min-h-screen bg-background text-foreground">
       <div className={`mx-auto max-w-4xl px-6 py-10 ${guidedTourActive ? "pb-56" : ""}`}>
-        <div className="mb-8 flex items-center justify-between">
+        <div className="mb-8 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <Link to="/" className="text-sm text-muted-foreground hover:text-foreground">
             ← New scan
           </Link>
-          <div className="flex items-center gap-4">
-            <div className="text-xs font-mono text-muted-foreground truncate max-w-xs">{url}</div>
+          <div className="flex min-w-0 flex-wrap items-center gap-3 sm:gap-4">
+            <div className="min-w-0 max-w-full truncate text-xs font-mono text-muted-foreground sm:max-w-xs">{url}</div>
             <button
               type="button"
               onClick={rescan}
@@ -548,7 +547,7 @@ function ScanPage() {
 
                 <section
                   id="guided-evidence"
-                  className={`mt-8 grid grid-cols-1 gap-6 rounded-lg lg:grid-cols-2 ${guideHighlight(guidedTourActive && guideStep === 2)}`}
+                  className={`mt-8 grid scroll-mt-6 scroll-mb-56 grid-cols-1 gap-6 rounded-lg lg:grid-cols-2 ${guideHighlight(guidedTourActive && guideStep === 2)}`}
                 >
                   <Breakdown title="Vibe evidence" score={data.vibeScore} signals={vibeSignals} />
                   <Breakdown title="AI evidence" score={data.aiScore} signals={aiSignals} />
